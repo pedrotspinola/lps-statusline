@@ -206,6 +206,32 @@ out=$(render '{"cwd":"/tmp","model":{"id":"claude-fable-5","display_name":"Fable
 assert_contains "7d shown without five_hour" "$out" "7d:90%"
 assert_not_contains "no 5h section without five_hour" "$out" "⏱️"
 
+# ─── Colors ───────────────────────────────────────────────────────────────────
+
+# C1: every color is a palette index, so the terminal's light/dark theme picks
+# the actual color. A fixed 24-bit color (38;2;R;G;B) made cream text invisible
+# on a light background. Renders each model family and effort tier, a git repo
+# (this one), a workdir without Claude markers, cache warm and cold, and usage.
+REPO_DIR="$SCRIPT_DIR/.."
+color_fixtures=(
+    '{"cwd":"'"$REPO_DIR"'","model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"effort":{"level":"xhigh"},"context_window":{"context_window_size":1000000,"used_percentage":85},"prompt_cache":{"warm":true,"caching_observed":true,"expires_at":'"$IN_2H"',"misses":2,"last_miss_cause":{"causes":["tools"]}},'"$RL"'}'
+    '{"cwd":"/tmp","model":{"id":"claude-fable-5","display_name":"Fable 5"},"effort":{"level":"max"},"context_window":{"context_window_size":1000000,"used_percentage":50},"prompt_cache":{"warm":false,"caching_observed":true,"recache_tokens_if_cold":90000},"rate_limits":{"five_hour":{"used_percentage":95,"resets_at":'"$IN_2H"'},"seven_day":{"used_percentage":90,"resets_at":'"$IN_1D"'}}}'
+    '{"cwd":"/tmp","model":{"id":"claude-sonnet-5","display_name":"Sonnet"},"effort":{"level":"medium"},"context_window":{"context_window_size":1000000},'"$RL"'}'
+    '{"cwd":"/tmp","model":{"id":"claude-haiku-5","display_name":"Haiku"},"effort":{"level":"low"},"context_window":{"context_window_size":200000},'"$RL"'}'
+    '{"cwd":"/tmp","model":{"id":"claude-neo-2","display_name":"Neo 2"},"effort":{"level":"high"},"context_window":{"context_window_size":200000}}'
+)
+raw_all=""
+for fx in "${color_fixtures[@]}"; do
+    raw_all+=$(echo "$fx" | bash "$STATUSLINE")$'\n'
+done
+assert_not_contains "no fixed 24-bit foreground colors" "$raw_all" $'\033[38;2;'
+assert_not_contains "no fixed 24-bit background colors" "$raw_all" $'\033[48;2;'
+# Positive control: the renders do carry palette colors (gray separator,
+# default-foreground branch name), so the two checks above are not passing
+# on uncolored output.
+assert_contains "palette gray present" "$raw_all" $'\033[90m'
+assert_contains "default foreground present (git branch)" "$raw_all" $'\033[39m'
+
 # ─── Robustness ───────────────────────────────────────────────────────────────
 
 out=$(echo 'not json at all' | bash "$STATUSLINE" | sed -e 's/\x1b\[[0-9;]*m//g')
