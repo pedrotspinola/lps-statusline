@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-blue)](#requirements)
 
-A two-line status line for [Claude Code](https://github.com/anthropics/claude-code): model and reasoning effort, usage quota with reset countdown, burn-rate pace, git status, context window, and prompt-cache state — at a glance, in Gruvbox.
+A two-line status line for [Claude Code](https://github.com/anthropics/claude-code): model and reasoning effort, usage quota with reset countdown, burn-rate pace, git status, context window, and prompt-cache state — at a glance, in your terminal's own palette, so it reads on light and dark themes alike (Gruvbox Dark below).
 
 ![lps-statusline](screenshot.png)
 
@@ -47,7 +47,7 @@ It shows a clock time, not a countdown: while you're idle, Claude Code re-runs t
 
 ## Customize
 
-Colors, separators, and every threshold live at the top of `statusline.sh` — edit them and the next render picks it up, no restart. The installer can also add a small Claude Code **skill** so Claude itself can make those edits for you, from any directory.
+Colors, separators, and every threshold live at the top of `statusline.sh` — edit them and the next render picks it up, no restart. Colors are palette indices (bright yellow, bright red, …, plus 256-color 208 for orange), so your terminal theme decides the exact shade and a light/dark switch recolors the line at once; put 24-bit codes there instead to pin exact colors. The installer can also add a small Claude Code **skill** so Claude itself can make those edits for you, from any directory.
 
 A few switches are environment variables, so they survive updates:
 
@@ -68,7 +68,7 @@ Put them in front of the command in `~/.claude/settings.json`, or export them in
 
 ## Requirements
 
-- bash 4+, `jq`, `git` — Linux, macOS (Homebrew bash), or WSL, on any true-color terminal
+- bash 4+, `jq`, `git` — Linux, macOS (Homebrew bash), or WSL, on any 256-color terminal
 - Claude Code ≥ 2.1.214 for the quota and effort sections, ≥ 2.1.251 for the cache section (≥ 2.1.260 for miss causes) — each hides gracefully on older versions
 - quota is meaningful on Claude Pro/Max plans — API-key sessions have no rate limits to show
 

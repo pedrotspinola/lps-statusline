@@ -30,8 +30,12 @@ re-caches) and gains `✗2 tools` after misses (session count + last cause).
 
 ## Common customizations (all in statusline.sh)
 
-- **Colors**: Gruvbox definitions at the top (`GRV_*`). Keep the ANSI-C quoting
-  (`$'\033[...'`) — output is printed with `%s`; NEVER switch to `%b`
+- **Colors**: definitions at the top (`GRV_*`, `FG`). They are terminal palette
+  indices (`93` bright yellow, `90` gray, `38;5;208` orange, `39` default
+  foreground), so the terminal's light/dark theme picks the shade — fixed
+  24-bit codes were unreadable on light backgrounds, and a test fails if one
+  comes back. To pin an exact color anyway, use `38;2;R;G;B`. Keep the ANSI-C
+  quoting (`$'\033[...'`) — output is printed with `%s`; NEVER switch to `%b`
   (it escape-expands user data and corrupts the line).
 - **Separator**: `SEP=` — alternative styles are in comments right above it.
 - **Effort colors**: the `case "$effort_level"` block (low=gray … max=red).
