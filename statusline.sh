@@ -13,7 +13,8 @@
 #   • Fast mode indicator (⚡)
 #   • User's last message (second line)
 #
-# Theme: Gruvbox Dark (edit colors below to customize)
+# Colors: the terminal's own palette, so it follows a light or dark theme
+#         (Gruvbox in the comments below; edit colors below to customize)
 # Repository: https://github.com/pedrotspinola/lps-statusline
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -42,20 +43,29 @@ SHOW_CACHE="${LPS_STATUSLINE_CACHE:-1}"
 CACHE_TIME_FORMAT="${LPS_STATUSLINE_TIME_FORMAT:-%Hh%M}"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# ANSI Color Codes - Gruvbox Dark Theme
+# ANSI Color Codes - the terminal's own palette
 # ─────────────────────────────────────────────────────────────────────────────
-# Palette:
-#   Background dark:   #282828 (not used in status - terminal bg)
-#   Background module: #3c3836 (not used in status - terminal bg)
-#   Foreground:        #ebdbb2 (cream - primary text)
-#   Accent/Yellow:     #fabd2f (highlights, important elements)
-#   Warning/Red:       #fb4934 (errors, critical states)
-#   Green:             #b8bb26 (success, low usage)
-#   Aqua:              #8ec07c (secondary accent, info)
-#   Blue:              #83a598 (muted accent)
-#   Purple:            #d3869b (special elements)
-#   Orange:            #fe8019 (warm accent)
-#   Gray:              #928374 (muted/secondary text)
+# Every color is a palette index, not a fixed RGB value, so the terminal's
+# theme decides the actual color: a light theme gets its own darker accents,
+# and switching theme recolors the status line at once, as it does Claude
+# Code's "*-ansi" themes. Fixed 24-bit Gruvbox Dark colors (the previous
+# default) were unreadable on a light background: cream text on cream.
+#
+# Index → what it is in Gruvbox Dark / Gruvbox Light:
+#   Foreground   39 (default)  #ebdbb2 / #3c3836  primary text
+#   Yellow       93 (color11)  #fabd2f / #b57614  highlights
+#   Red          91 (color9)   #fb4934 / #9d0006  errors, critical states
+#   Green        92 (color10)  #b8bb26 / #79740e  success, low usage
+#   Aqua         96 (color14)  #8ec07c / #427b58  secondary accent, info
+#   Blue         94 (color12)  #83a598 / #076678  muted accent
+#   Purple       95 (color13)  #d3869b / #8f3f71  special elements
+#   Orange  38;5;208 (color208) #fe8019 / #af3a03  warm accent — the 16-color
+#                 palette has no orange; 208 is xterm's orange (#ff8700) unless
+#                 the terminal theme sets color208
+#   Gray         90 (color8)   #928374 / #928374  muted/secondary text
+#
+# To pin exact colors whatever the terminal theme, use 24-bit codes instead,
+# e.g. GRV_YELLOW=$'\033[38;2;250;189;47m' for Gruvbox Dark yellow.
 # ─────────────────────────────────────────────────────────────────────────────
 # ANSI-C quoting ($'...') stores REAL escape bytes so the final output can be
 # printed with %s — never %b, which would reinterpret backslashes inside data
@@ -64,19 +74,18 @@ RESET=$'\033[0m'
 BOLD=$'\033[1m'
 DIM=$'\033[2m'
 
-# Gruvbox colors using 24-bit true color (RGB)
-# Primary text - cream
-FG=$'\033[38;2;235;219;178m'
+# Primary text - the terminal's default foreground
+FG=$'\033[39m'
 
-# Accent colors
-GRV_YELLOW=$'\033[38;2;250;189;47m'
-GRV_RED=$'\033[38;2;251;73;52m'
-GRV_GREEN=$'\033[38;2;184;187;38m'
-GRV_AQUA=$'\033[38;2;142;192;124m'
-GRV_BLUE=$'\033[38;2;131;165;152m'
-GRV_PURPLE=$'\033[38;2;211;134;155m'
-GRV_ORANGE=$'\033[38;2;254;128;25m'
-GRV_GRAY=$'\033[38;2;146;131;116m'
+# Accent colors (bright palette entries)
+GRV_YELLOW=$'\033[93m'
+GRV_RED=$'\033[91m'
+GRV_GREEN=$'\033[92m'
+GRV_AQUA=$'\033[96m'
+GRV_BLUE=$'\033[94m'
+GRV_PURPLE=$'\033[95m'
+GRV_ORANGE=$'\033[38;5;208m'
+GRV_GRAY=$'\033[90m'
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Separator Style (choose your favorite!)
