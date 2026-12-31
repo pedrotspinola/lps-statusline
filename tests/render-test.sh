@@ -499,6 +499,22 @@ assert_contains "invalid input handled" "$out" "invalid input"
 out=$(render '{}')
 assert_contains "empty object renders something" "$out" "unknown"
 
+# Exactly "invalid input" (hence the brackets): nothing rendered before or after
+for json in '[]' '"x"' '42' 'null' '' '{"cwd":"/tmp"' '{} garbage'; do
+    out=$(render "$json")
+    assert_contains "not one JSON object: '$json'" "[$out]" "[invalid input]"
+done
+echo '[]' | bash "$STATUSLINE" > /dev/null
+assert_contains "invalid input still exits 0" "[$?]" "[0]"
+
+# The path reaches the script with its backslashes doubled (jq's @tsv)
+tmp_dir=$(mktemp -d)
+mkdir "$tmp_dir/back\\slash"
+printf '%s\n' '{"type":"user","message":{"content":"found it"}}' > "$tmp_dir/back\\slash/t.jsonl"
+out=$(render '{"cwd":"/tmp","transcript_path":"'"$tmp_dir"'/back\\slash/t.jsonl"}')
+assert_contains "transcript path with a backslash is opened" "$out" "💬 found it"
+rm -rf "$tmp_dir"
+
 # ─── Summary ──────────────────────────────────────────────────────────────────
 
 echo
