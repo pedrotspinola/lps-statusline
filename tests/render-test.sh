@@ -306,6 +306,35 @@ assert_equals "a ! command stays shown" "$out" "💬 <bash-input>ls</bash-input>
 out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":[{"type":"image","source":{}},{"type":"text","text":"look at this"}]}}')
 assert_equals "text next to an image is shown" "$out" "💬 look at this"
 
+# M2b: the tags Claude Code wraps around what the human typed are left out.
+# The three shapes of a slash command found in real transcripts, then a cut one.
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>"}}')
+assert_equals "slash command with arguments" "$out" "💬 /model opus"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<command-message>review is running…</command-message>\n<command-name>/review</command-name>\n<command-args>the last  two commits</command-args>"}}')
+assert_equals "slash command, message tag first" "$out" "💬 /review the last two commits"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<command-message>clear</command-message>\n<command-name>/clear</command-name>"}}')
+assert_equals "slash command without arguments" "$out" "💬 /clear"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"}}')
+assert_equals "slash command with empty arguments" "$out" "💬 /compact"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<command-message>plan</command-message>\n<command-name>/plan</command-name>\n<command-args>arguments cut before the closing tag"}}')
+assert_equals "slash command whose arguments were cut" "$out" "💬 /plan arguments cut before the closing tag"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<command-message>no name tag here</command-message>"}}')
+assert_equals "command tags without a name stay as they are" "$out" "💬 <command-message>no name tag here</command-message>"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"what does <command-name>/model</command-name> mean?"}}')
+assert_equals "a command tag in the middle of the text is not rewritten" "$out" "💬 what does <command-name>/model</command-name> mean?"
+
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<pasted_content id=\"a1\">\n1. first point\n2. second point\n</pasted_content id=\"a1\">"}}')
+assert_equals "pasted text is shown without its tags" "$out" "💬 1. first point 2. second point"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"see this:\n<pasted_content id=\"b2\">\nERROR 42\n</pasted_content id=\"b2\">\nwhat now?"}}')
+assert_equals "pasted text in the middle of a message" "$out" "💬 see this: ERROR 42 what now?"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<pasted_content id=\"c3\">\na paste longer than the part that is read, so no closing tag"}}')
+assert_equals "pasted text whose closing tag was cut" "$out" "💬 a paste longer than the part that is read, so no closing tag"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<pasted_content id=\"d4\">\n\n</pasted_content id=\"d4\">"}}')
+assert_equals "an empty paste shows nothing, so the earlier message stays" "$out" "💬 typed by hand"
+# The skips are decided before the tags are removed
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<pasted_content id=\"e5\">\n[Request interrupted by user]\n</pasted_content id=\"e5\">"}}')
+assert_equals "a pasted line that looks like a skipped entry is still shown" "$out" "💬 [Request interrupted by user]"
+
 # M3: a transcript line cut in half (end of the file only, or mid-write)
 out=$(line2 200 'er","message":{"content":"first half missing"}}' "$HUMAN" '{"type":"user","message":{"content":"second half mis')
 assert_equals "half lines at either end are ignored" "$out" "💬 typed by hand"
