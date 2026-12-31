@@ -47,10 +47,21 @@ jobs:
       - name: Render tests
         run: bash tests/render-test.sh
 
+      # People start the installer with the system bash: 3.2 on macOS
+      - name: Install, render, uninstall
+        env:
+          INSTALLER_BASH: /bin/bash
+        run: bash tests/install-test.sh
+
+      - name: Time of 10 renders (for information)
+        run: |
+          input='{"cwd":"'"$PWD"'","model":{"id":"claude-fable-5","display_name":"Fable 5"},"context_window":{"context_window_size":1000000}}'
+          time (for _ in 1 2 3 4 5 6 7 8 9 10; do echo "$input" | bash statusline.sh > /dev/null; done)
+
   shellcheck:
     name: shellcheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck --version | sed -n 2p
-      - run: shellcheck -S warning statusline.sh tests/render-test.sh install.sh install-remote.sh uninstall.sh
+      - run: shellcheck -S warning statusline.sh tests/render-test.sh tests/install-test.sh install.sh install-remote.sh uninstall.sh
