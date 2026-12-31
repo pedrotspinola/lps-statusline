@@ -183,22 +183,30 @@ parse_model() {
         return
     fi
 
-    # Extract version from display name (e.g., "Claude Opus 4.6" → "4.6", "Fable 5" → "5")
-    if [ -n "$display" ]; then
-        version=$(echo "$display" | grep -oE '[0-9]+(\.[0-9]+)?' | head -1)
-    fi
+    # Version: from the model id first, because it is structured. A part of the
+    # version is 1-2 digits and ends at a character that is not a letter or a
+    # digit, so a date (20250514) or a context size (1m) is never taken for one.
+    local part='([0-9]{1,2})' end='($|[^0-9a-z])'
+    # After the family name: opus-4-8 → 4.8, sonnet-4-20250514 → 4
+    local after_family="${model_name}-${part}([-.]${part})?${end}"
+    # Before it, in older ids: 3-5-sonnet → 3.5, 3-opus → 3
+    local before_family="(^|[^0-9a-z])${part}([-.]${part})?-${model_name}"
+    # In a display name: Opus 4.6 → 4.6
+    local in_display="(^|[^0-9.])${part}([.]${part})?${end}"
+    local parenthesised='^([^(]*)[(][^)]*[)](.*)$'
 
-    # Fallback: extract version from model_id (e.g., "claude-opus-4-6" → "4.6")
-    if [ -z "$version" ] && [ -n "$model_str" ] && [ "$model_name" != "${display:-unknown}" ]; then
-        # Strip trailing date suffix (8+ consecutive digits) for clean parsing
-        local clean_id
-        clean_id=$(echo "$lower_model" | sed -E 's/-[0-9]{8,}$//')
-
-        # Try: version after family name (e.g., opus-4-6 → 4.6, sonnet-4-5 → 4.5)
-        version=$(echo "$clean_id" | sed -n "s/.*${model_name}-//p" | grep -oE '^[0-9]+(-[0-9]+)?' | tr '-' '.')
-        # Try: version before family name (e.g., 3-5-sonnet → 3.5, 3-opus → 3)
-        if [ -z "$version" ]; then
-            version=$(echo "$clean_id" | sed -n "s/-${model_name}.*//p" | grep -oE '[0-9]+(-[0-9]+)?$' | tr '-' '.')
+    if [[ "$lower_model" =~ $after_family ]]; then
+        version="${BASH_REMATCH[1]}${BASH_REMATCH[3]:+.${BASH_REMATCH[3]}}"
+    elif [[ "$lower_model" =~ $before_family ]]; then
+        version="${BASH_REMATCH[2]}${BASH_REMATCH[4]:+.${BASH_REMATCH[4]}}"
+    else
+        # No version in the id: first number in the display name, without its
+        # parenthesised parts ("Opus (1M context)" has no version)
+        while [[ "$lower_display" =~ $parenthesised ]]; do
+            lower_display="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+        done
+        if [[ "$lower_display" =~ $in_display ]]; then
+            version="${BASH_REMATCH[2]}${BASH_REMATCH[4]:+.${BASH_REMATCH[4]}}"
         fi
     fi
 
