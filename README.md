@@ -1,7 +1,8 @@
 # lps-statusline
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20WSL-blue)](#requirements)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-blue)](#requirements)
+[![tests](https://github.com/pedrotspinola/lps-statusline/actions/workflows/tests.yml/badge.svg)](https://github.com/pedrotspinola/lps-statusline/actions/workflows/tests.yml)
 
 A two-line status line for [Claude Code](https://github.com/anthropics/claude-code): model and reasoning effort, usage quota with reset countdown, burn-rate pace, git status, context window, and prompt-cache state — at a glance, in your terminal's own palette, so it reads on light and dark themes alike (Gruvbox Dark below).
 
@@ -17,7 +18,7 @@ It's one bash script. No Python, no network calls, no credentials — it just re
 curl -sSL https://raw.githubusercontent.com/pedrotspinola/lps-statusline/main/install-remote.sh | bash
 ```
 
-Or clone and run `./install.sh`. Restart Claude Code afterwards.
+Or clone and run `./install.sh`. Restart Claude Code afterwards. On Windows, run it in Git Bash (jq: `winget install jqlang.jq`).
 Uninstall anytime with `~/.local/share/lps-statusline/uninstall.sh`.
 
 ## What it shows
@@ -68,7 +69,7 @@ Put them in front of the command in `~/.claude/settings.json`, or export them in
 
 ## Requirements
 
-- bash 4.2+, `jq` 1.6+, `git` — Linux, macOS (Homebrew bash), or WSL, on any 256-color terminal
+- bash 4.2+, `jq` 1.6+, `git` — Linux, macOS (Homebrew bash), or Windows (Git Bash, which Claude Code uses to run the status line, or WSL), on any 256-color terminal. The tests run on all three at every push.
 - Claude Code ≥ 2.1.214 for the quota and effort sections, ≥ 2.1.251 for the cache section (≥ 2.1.260 for miss causes) — each hides gracefully on older versions
 - quota is meaningful on Claude Pro/Max plans — API-key sessions have no rate limits to show
 

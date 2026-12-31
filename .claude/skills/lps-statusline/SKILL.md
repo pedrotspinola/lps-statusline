@@ -101,3 +101,10 @@ replaces `COLUMNS` with the real width.
   appears after the first API response and hides when the provider reports no
   cache tokens (`caching_observed: false`).
 - bash 4.2+, jq 1.6+, git. macOS needs Homebrew bash in the settings command.
+- Windows: it runs in Git Bash, which Claude Code uses for status line
+  commands. Paths arrive with backslashes (`C:\Users\me\project`) and a native
+  `jq.exe` ends its lines with CRLF; the script handles both, and
+  `.gitattributes` keeps the scripts on LF line endings.
+- `bash tests/install-test.sh` installs into a temporary HOME, renders through
+  the installed command and uninstalls; the workflow in `.github/workflows/`
+  runs both suites on Linux, macOS and Windows.
