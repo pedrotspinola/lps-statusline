@@ -49,6 +49,7 @@ if [ ${#missing_deps[@]} -gt 0 ]; then
     echo "  Arch Linux: sudo pacman -S ${missing_deps[*]}"
     echo "  Ubuntu/Debian: sudo apt install ${missing_deps[*]}"
     echo "  macOS: brew install ${missing_deps[*]}"
+    echo "  Windows (Git Bash): winget install jqlang.jq"
     exit 1
 fi
 
