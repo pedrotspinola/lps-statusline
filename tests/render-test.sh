@@ -147,6 +147,31 @@ assert_contains "native used_percentage fallback (no transcript)" "$out" "🧠 3
 out=$(render '{"cwd":"/tmp","model":{"id":"claude-fable-5","display_name":"Fable 5"},"context_window":{"context_window_size":1000000},'$RL'}')
 assert_contains "baseline estimate when nothing available" "$out" "🧠 ~"
 
+# ─── Reading the transcript ───────────────────────────────────────────────────
+
+# T1: a 10% usage and a message that quotes JSON, then a sidechain usage, an
+# API error and more than 4 MB of tool results (past TRANSCRIPT_TAIL), then a
+# line cut in half, as when Claude Code is writing while the script reads.
+tmp_transcript=$(mktemp)
+usage_entry() { printf '{"type":"assistant",%s"message":{"usage":{"input_tokens":%s,"cache_read_input_tokens":0}}}\n' "$1" "$2"; }
+{
+    usage_entry '' 100000
+    printf '%s\n' '{"type":"user","message":{"content":"why does \"type\":\"tool_result\" appear"}}'
+    usage_entry '"isSidechain":true,' 900000
+    usage_entry '"isApiErrorMessage":true,' 0
+    printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"%s"}]}}\n' "$(head -c 4500000 /dev/zero | tr '\0' x)"
+    printf '%s' '{"type":"assistant","message":{"usage":{"input_tokens":7'
+} > "$tmp_transcript"
+TR='"cwd":"/tmp","transcript_path":"'"$tmp_transcript"'","model":{"id":"claude-fable-5","display_name":"Fable 5"}'
+
+out=$(render '{'"$TR"',"context_window":{"context_window_size":1000000,"used_percentage":33,"current_usage":null}}')
+assert_contains "no usage on stdin -> last main-thread usage in the transcript" "$out" "🧠 10%"
+assert_contains "message further back than the tail is found; quoted JSON kept" "$out" '💬 why does "type":"tool_result" appear'
+
+out=$(render '{'"$TR"',"context_window":{"context_window_size":1000000,"current_usage":{"input_tokens":50000,"output_tokens":9,"cache_creation_input_tokens":100000,"cache_read_input_tokens":100000}}}')
+assert_contains "usage on stdin wins over the transcript" "$out" "🧠 25%"
+rm -f "$tmp_transcript"
+
 # ─── Prompt cache ─────────────────────────────────────────────────────────────
 
 IN_45M=$((NOW + 2700))
