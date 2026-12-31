@@ -1,0 +1,56 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: macOS, os: macos-latest }
+          - { name: Windows (Git Bash), os: windows-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # macOS ships bash 3.2; the script needs 4.2+
+      - name: Install bash and jq (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash jq
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+
+      - name: Install jq (Windows, if missing)
+        if: runner.os == 'Windows'
+        run: command -v jq || choco install jq --yes --no-progress
+
+      - name: Versions
+        run: |
+          command -v bash jq git
+          bash --version | head -n 1
+          jq --version
+          git --version
+          uname -a
+
+      - name: Render tests
+        run: bash tests/render-test.sh
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck --version | sed -n 2p
+      - run: shellcheck -S warning statusline.sh tests/render-test.sh install.sh install-remote.sh uninstall.sh
