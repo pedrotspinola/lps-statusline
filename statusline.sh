@@ -18,15 +18,6 @@
 # Repository: https://github.com/pedrotspinola/lps-statusline
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# Read JSON input from stdin
-input=$(cat)
-
-# Validate JSON input
-if ! echo "$input" | jq -e . >/dev/null 2>&1; then
-    printf "invalid input"
-    exit 0
-fi
-
 # ─────────────────────────────────────────────────────────────────────────────
 # User config
 # ─────────────────────────────────────────────────────────────────────────────
@@ -109,14 +100,19 @@ GRV_GRAY=$'\033[90m'
 SEP="${GRV_GRAY} | ${RESET}"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Extract Data from JSON (single jq call for performance)
+# Extract Data from JSON (a single jq process validates stdin and extracts)
 # ─────────────────────────────────────────────────────────────────────────────
+# jq prints a row only if all of stdin parses (-s reads it whole first) and is a
+# JSON object. No row → "invalid input". That includes valid JSON that is not an
+# object ([], "x", 42, null): Claude Code always sends an object. If a field has
+# an unexpected type, the row is empty, and so are all the fields.
 # Use IFS=$'\t' to split only on tabs (display_name may contain spaces)
 # IMPORTANT: Use "_" placeholder for empty strings to prevent bash read from
 # collapsing consecutive tabs (empty fields get skipped otherwise)
-IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used five_reset seven_used seven_reset fast_mode ctx_used_pct pc_observed pc_warm pc_expires pc_misses pc_cause pc_recache < <(
-    echo "$input" | jq -r '
-        [
+if ! IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used five_reset seven_used seven_reset fast_mode ctx_used_pct pc_observed pc_warm pc_expires pc_misses pc_cause pc_recache transcript_path < <(
+    jq -rs '
+        .[0] | select(type == "object") |
+        try ([
             ((.workspace.current_dir // .cwd // "") | if . == "" then "_" else . end),
             ((.model.id // "") | if . == "" then "_" else . end),
             ((.model.display_name // "") | if . == "" then "_" else . end),
@@ -133,9 +129,14 @@ IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used fiv
             ((.prompt_cache.expires_at // "") | if . == "" then "_" else . end),
             (.prompt_cache.misses // 0),
             ((.prompt_cache.last_miss_cause.causes[0] // "") | if . == "" then "_" else . end),
-            ((.prompt_cache.recache_tokens_if_cold // "") | if . == "" then "_" else . end)
-        ] | @tsv'
+            ((.prompt_cache.recache_tokens_if_cold // "") | if . == "" then "_" else . end),
+            ((.transcript_path // "") | if . == "" then "_" else . end)
+        ] | @tsv) catch ""' 2>/dev/null
 )
+then
+    printf 'invalid input'
+    exit 0
+fi
 # Convert placeholders back to empty strings
 [ "$cwd" = "_" ] && cwd=""
 [ "$model_id" = "_" ] && model_id=""
@@ -149,11 +150,18 @@ IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used fiv
 [ "$pc_expires" = "_" ] && pc_expires=""
 [ "$pc_cause" = "_" ] && pc_cause=""
 [ "$pc_recache" = "_" ] && pc_recache=""
+[ "$transcript_path" = "_" ] && transcript_path=""
+transcript_path=${transcript_path//\\\\/\\}   # undo @tsv's doubled backslashes: this path is opened
 ctx_used_pct=${ctx_used_pct%.*}   # truncate decimals
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Parse Model Name (opus/sonnet/haiku)
+# Parse Model Name (fable/mythos/opus/sonnet/haiku + version)
 # ─────────────────────────────────────────────────────────────────────────────
+# This script runs on every update, so its functions set a variable instead of
+# printing: $(function) would start a process each time. Below, "→ REPLY" marks
+# a function that leaves its result in REPLY.
+
+# Model id, display name → MODEL_FORMATTED, e.g. "opus4.6"
 parse_model() {
     local model_str="$1"
     local display="$2"
@@ -161,9 +169,8 @@ parse_model() {
     local version=""
 
     # Convert to lowercase for matching
-    local lower_model lower_display
-    lower_model=$(echo "$model_str" | tr '[:upper:]' '[:lower:]')
-    lower_display=$(echo "$display" | tr '[:upper:]' '[:lower:]')
+    local lower_model="${model_str,,}"
+    local lower_display="${display,,}"
 
     # Determine model family
     if [[ "$lower_model" == *"fable"* ]] || [[ "$lower_display" == *"fable"* ]]; then
@@ -179,7 +186,7 @@ parse_model() {
     else
         # Unknown family: use the display name as-is (it may already contain
         # its own version — appending an extracted one would double it)
-        echo "${display:-unknown}"
+        MODEL_FORMATTED="${display:-unknown}"
         return
     fi
 
@@ -210,28 +217,20 @@ parse_model() {
         fi
     fi
 
-    # Combine: e.g., "opus4.6", "sonnet4.5"
-    if [ -n "$version" ]; then
-        echo "${model_name}${version}"
-    else
-        echo "$model_name"
-    fi
+    # Combine: e.g., "opus4.6", "sonnet4.5" (no version: just the family)
+    MODEL_FORMATTED="${model_name}${version}"
 }
 
-MODEL_FORMATTED=$(parse_model "$model_id" "$model_display")
+parse_model "$model_id" "$model_display"
 
 # Model color based on type (Gruvbox palette)
-get_model_color() {
-    local model="$1"
-    case "$model" in
-        fable*|mythos*) echo "$GRV_PURPLE" ;;  # Purple for Mythos-class tier
-        opus*) echo "$GRV_ORANGE" ;;      # Warm orange for premium model
-        sonnet*) echo "$GRV_BLUE" ;;      # Muted blue for mid-tier
-        haiku*) echo "$GRV_AQUA" ;;       # Aqua for fast model
-        *) echo "$FG" ;;                  # Default cream
-    esac
-}
-MODEL_COLOR=$(get_model_color "$MODEL_FORMATTED")
+case "$MODEL_FORMATTED" in
+    fable*|mythos*) MODEL_COLOR="$GRV_PURPLE" ;;  # Purple for Mythos-class tier
+    opus*)          MODEL_COLOR="$GRV_ORANGE" ;;  # Warm orange for premium model
+    sonnet*)        MODEL_COLOR="$GRV_BLUE" ;;    # Muted blue for mid-tier
+    haiku*)         MODEL_COLOR="$GRV_AQUA" ;;    # Aqua for fast model
+    *)              MODEL_COLOR="$FG" ;;          # Default foreground
+esac
 
 # Effort level suffix: (low|medium|high|xhigh|max), lightly color-coded by tier
 # Omitted entirely when the model doesn't support effort (field absent)
@@ -256,10 +255,57 @@ fi
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Git Information (repo name, branch, file count)
-# All git commands run in subshell to avoid changing main script's directory
 # ─────────────────────────────────────────────────────────────────────────────
+# Last component of a path or URL → REPLY, as basename does: trailing slashes
+# are ignored and "/" stays "/"
+base_name() {
+    REPLY="${1%"${1##*[!/]}"}"
+    REPLY="${REPLY##*/}"
+    if [ -z "$REPLY" ] && [ -n "$1" ]; then
+        REPLY="/"
+    fi
+}
+
+# Prints "<changed files>\t<branch>\t<repo>" for directory $1, or nothing if it is
+# not in a git repo. Runs in a subshell (it changes directory and shell options).
+# The repo name goes last because it can be empty (a bare repo without a remote)
+# and read would skip an empty field in any other place.
+git_info() {
+    local remote_url root branch status
+
+    cd "$1" > /dev/null 2>&1 || return
+    git rev-parse --git-dir > /dev/null 2>&1 || return
+
+    # Repo name from the remote URL, or from the root folder without one
+    REPLY=""
+    remote_url=$(git config --get remote.origin.url 2>/dev/null)
+    if [ -n "$remote_url" ]; then
+        base_name "$remote_url"
+        [ "$REPLY" = ".git" ] || REPLY="${REPLY%.git}"
+    fi
+    if [ -z "$REPLY" ]; then
+        root=$(git rev-parse --show-toplevel 2>/dev/null)
+        base_name "$root"
+    fi
+
+    # Current branch, or @<short hash> when HEAD is detached
+    branch=$(git branch --show-current 2>/dev/null)
+    if [ -z "$branch" ]; then
+        branch="@$(git rev-parse --short HEAD 2>/dev/null)"
+    fi
+
+    # Count all files in git status (tracked changes + untracked files), one per
+    # line: split on newlines only, with globbing off, and count the pieces
+    status=$(git status --porcelain 2>/dev/null)
+    set -f
+    local IFS=$'\n'
+    # shellcheck disable=SC2086  # splitting is the point
+    set -- $status
+
+    printf '%s\t%s\t%s\n' "$#" "$branch" "$REPLY"
+}
+
 GIT_SECTION=""
-REPO_NAME=""
 
 # Check for Claude project markers (CLAUDE.md OR .claude/) - fast stat calls
 HAS_CLAUDE_PROJECT=false
@@ -267,48 +313,9 @@ if [ -f "$cwd/CLAUDE.md" ] || [ -d "$cwd/.claude" ]; then
     HAS_CLAUDE_PROJECT=true
 fi
 
-# Check if directory is valid and is a git repo (run in subshell)
-if [ -n "$cwd" ] && [ -d "$cwd" ] && (cd "$cwd" 2>/dev/null && git rev-parse --git-dir > /dev/null 2>&1); then
-    # Get git info in a subshell to avoid directory change side effects
-    GIT_INFO=$(cd "$cwd" && {
-        # Get repo name from remote URL or folder name
-        REMOTE_URL=$(git config --get remote.origin.url 2>/dev/null)
-
-        if [ -n "$REMOTE_URL" ]; then
-            REPO_NAME=$(basename -s .git "$REMOTE_URL" 2>/dev/null)
-        fi
-
-        # Fallback to git root directory name
-        if [ -z "$REPO_NAME" ]; then
-            GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
-            if [ -n "$GIT_ROOT" ]; then
-                REPO_NAME=$(basename "$GIT_ROOT")
-            fi
-        fi
-
-        # Get current branch
-        BRANCH=$(git branch --show-current 2>/dev/null)
-        if [ -z "$BRANCH" ]; then
-            BRANCH="@$(git rev-parse --short HEAD 2>/dev/null)"
-        fi
-
-        # Count all files in git status (tracked changes + untracked files)
-        GIT_STATUS_COUNT=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
-
-        # Output tab-separated: repo\tbranch\tcount
-        printf '%s\t%s\t%s' "$REPO_NAME" "$BRANCH" "$GIT_STATUS_COUNT"
-    })
-
-    # Parse git info output
-    REPO_NAME=$(echo "$GIT_INFO" | cut -f1)
-    BRANCH=$(echo "$GIT_INFO" | cut -f2)
-    GIT_STATUS_COUNT=$(echo "$GIT_INFO" | cut -f3)
-
-    # Defensive validation: ensure count is numeric
-    if ! [[ "$GIT_STATUS_COUNT" =~ ^[0-9]+$ ]]; then
-        GIT_STATUS_COUNT=0
-    fi
-
+# No output from git_info (not a repo) makes read fail, and the section is skipped
+if [ -n "$cwd" ] && [ -d "$cwd" ] &&
+    IFS=$'\t' read -r GIT_STATUS_COUNT BRANCH REPO_NAME < <(git_info "$cwd"); then
     # Color for file count: green if 0, yellow if 1-5, red if more (Gruvbox)
     if [ "$GIT_STATUS_COUNT" -eq 0 ]; then
         FILE_COUNT_COLOR="${GRV_GREEN}"
@@ -333,7 +340,8 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 WORKDIR_SECTION=""
 if [ -n "$cwd" ]; then
-    WORKDIR_NAME=$(basename "$cwd" 2>/dev/null || echo "~")
+    base_name "$cwd"
+    WORKDIR_NAME="$REPLY"
     # Color based on Claude project markers: aqua if valid, muted red if missing
     if [ "$HAS_CLAUDE_PROJECT" = true ]; then
         WORKDIR_SECTION="${GRV_AQUA}${WORKDIR_NAME}${RESET}"
@@ -351,9 +359,6 @@ fi
 # Uses 20k baseline estimate at conversation start (before first response)
 # ─────────────────────────────────────────────────────────────────────────────
 CONTEXT_SECTION=""
-
-# Get transcript path from JSON input
-transcript_path=$(echo "$input" | jq -r '.transcript_path // empty' 2>/dev/null)
 
 # Check if we have valid context window data (ctx_size > 0)
 if [ -n "$ctx_size" ] && [ "$ctx_size" -gt 0 ] 2>/dev/null; then
@@ -425,32 +430,32 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 CACHE_SECTION=""
 
-# 89823 -> 90k, 1234567 -> 1.2M
+# 89823 -> 90k, 1234567 -> 1.2M (→ REPLY)
 format_tokens() {
     local n="$1" k tenths
     k=$(( (n + 500) / 1000 ))
     if [ "$k" -ge 1000 ]; then
         tenths=$(( (n + 50000) / 100000 ))
-        printf '%d.%dM' $((tenths / 10)) $((tenths % 10))
+        REPLY="$((tenths / 10)).$((tenths % 10))M"
     elif [ "$n" -ge 1000 ]; then
-        printf '%dk' "$k"
+        REPLY="${k}k"
     else
-        printf '%d' "$n"
+        REPLY="$n"
     fi
 }
 
-# Short label for a miss cause. Names come from Claude Code's closed set
+# Short label for a miss cause (→ REPLY). Names come from Claude Code's closed set
 # (PROMPT_CACHE_MISS_CAUSES); unlisted ones fall back to "x_y_changed" -> "x y".
 cache_cause_label() {
     case "$1" in
-        ttl_expired_5m)             echo "idle 5m" ;;
-        ttl_expired_1h)             echo "idle 1h" ;;
-        likely_server_side)         echo "server" ;;
-        messages_rewritten)         echo "history" ;;
-        tools_changed)              echo "tools" ;;
-        cache_scope_or_ttl_changed) echo "ttl" ;;
-        "")                         echo "unknown" ;;
-        *)                          local s="${1%_changed}"; echo "${s//_/ }" ;;
+        ttl_expired_5m)             REPLY="idle 5m" ;;
+        ttl_expired_1h)             REPLY="idle 1h" ;;
+        likely_server_side)         REPLY="server" ;;
+        messages_rewritten)         REPLY="history" ;;
+        tools_changed)              REPLY="tools" ;;
+        cache_scope_or_ttl_changed) REPLY="ttl" ;;
+        "")                         REPLY="unknown" ;;
+        *)                          REPLY="${1%_changed}"; REPLY="${REPLY//_/ }" ;;
     esac
 }
 
@@ -469,12 +474,14 @@ if [ "$pc_observed" = "true" ]; then
     else
         CACHE_SECTION="${GRV_GRAY}cache${RESET} ${GRV_BLUE}cold${RESET}"
         if [[ "$pc_recache" =~ ^[0-9]+$ ]] && [ "$pc_recache" -gt 0 ]; then
-            CACHE_SECTION="${CACHE_SECTION} ${GRV_ORANGE}$(format_tokens "$pc_recache")${RESET}"
+            format_tokens "$pc_recache"
+            CACHE_SECTION="${CACHE_SECTION} ${GRV_ORANGE}${REPLY}${RESET}"
         fi
     fi
 
     if [[ "$pc_misses" =~ ^[0-9]+$ ]] && [ "$pc_misses" -gt 0 ]; then
-        CACHE_SECTION="${CACHE_SECTION} ${GRV_YELLOW}✗${pc_misses} $(cache_cause_label "$pc_cause")${RESET}"
+        cache_cause_label "$pc_cause"
+        CACHE_SECTION="${CACHE_SECTION} ${GRV_YELLOW}✗${pc_misses} ${REPLY}${RESET}"
     fi
 fi
 
@@ -561,7 +568,7 @@ if [ -n "$five_pct" ]; then
     hours_part=0
     mins_part=0
     if [[ "$five_reset" =~ ^[0-9]+$ ]]; then
-        now_epoch=$(date +%s)
+        printf -v now_epoch '%(%s)T' -1
         rem_secs=$((five_reset - now_epoch))
         [ "$rem_secs" -lt 0 ] && rem_secs=0
         hours_part=$((rem_secs / 3600))
