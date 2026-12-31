@@ -472,32 +472,45 @@ fi
 
 # ─────────────────────────────────────────────────────────────────────────────
 # User's Last Message (extracted from transcript)
-# Shows the most recent user message, truncated to fit terminal width
+# The last message the human typed, on one line
 # ─────────────────────────────────────────────────────────────────────────────
 USER_MESSAGE=""
 
 if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-    # Extract last user message from transcript JSONL
-    # Message format: { role: "user", content: string | array }
-    # - If content is string: use directly
-    # - If content is array: extract first text element
-    # - Skip interrupted requests, local-command caveats, and empty messages
-    USER_MESSAGE=$(jq -r '
+    # jq prints one line per message the human typed; tail keeps the last one.
+    # - Each transcript line is parsed by itself (-R, fromjson?), so the result
+    #   is the same for the whole file or only its end, and a line cut in half
+    #   is ignored.
+    # - Content is a string, or an array whose first text element is used.
+    # - "user" entries the human did not type are skipped: by flag or origin,
+    #   then by how the text starts, because several kinds carry no flag and
+    #   older transcripts have no origin.
+    # - Every run of whitespace becomes one space. The text is cut first: gsub
+    #   takes over a minute on 1 MB.
+    # Tested with jq 1.6, 1.7.1 and 1.8.2.
+    USER_MESSAGE=$(jq -Rr '
+        fromjson? | objects |
         select(.type == "user") |
-        .message.content |
+        select((.isMeta or .isSidechain or .isCompactSummary) | not) |
+        select((.origin.kind? // "") != "task-notification") |
+        .message.content? |
         if type == "array" then
-            [.[] | select(.type == "text") | .text][0] // ""
-        elif type == "string" then
-            .
+            [.[] | objects | select(.type == "text") | .text][0]
         else
-            ""
-        end
-    ' < "$transcript_path" 2>/dev/null | grep -v '^[[:space:]]*$' | grep -v '^\[Request interrupted' | grep -v '^<local-command' | tail -n1)
-
-    # Normalize: convert newlines to spaces, collapse multiple spaces, trim
-    if [ -n "$USER_MESSAGE" ]; then
-        USER_MESSAGE=$(echo "$USER_MESSAGE" | tr '\n' ' ' | sed 's/  */ /g; s/^ *//; s/ *$//')
-    fi
+            .
+        end |
+        strings | .[0:2000] |
+        gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ") |
+        select(. != "") |
+        select([startswith(
+            "[Request interrupted",
+            "<local-command",
+            "<bash-stdout>",
+            "<task-notification>",
+            "<teammate-message ",
+            "Another Claude session sent a message: <teammate-message "
+        )] | any | not)
+    ' < "$transcript_path" 2>/dev/null | tail -n 1)
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
