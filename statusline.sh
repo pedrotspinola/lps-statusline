@@ -109,7 +109,7 @@ SEP="${GRV_GRAY} | ${RESET}"
 # Use IFS=$'\t' to split only on tabs (display_name may contain spaces)
 # IMPORTANT: Use "_" placeholder for empty strings to prevent bash read from
 # collapsing consecutive tabs (empty fields get skipped otherwise)
-if ! IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used five_reset seven_used seven_reset fast_mode ctx_used_pct pc_observed pc_warm pc_expires pc_misses pc_cause pc_recache transcript_path < <(
+if ! IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used five_reset seven_used seven_reset fast_mode ctx_used_pct pc_observed pc_warm pc_expires pc_misses pc_cause pc_recache transcript_path ctx_tokens < <(
     jq -rs '
         .[0] | select(type == "object") |
         try ([
@@ -130,7 +130,8 @@ if ! IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_use
             (.prompt_cache.misses // 0),
             ((.prompt_cache.last_miss_cause.causes[0] // "") | if . == "" then "_" else . end),
             ((.prompt_cache.recache_tokens_if_cold // "") | if . == "" then "_" else . end),
-            ((.transcript_path // "") | if . == "" then "_" else . end)
+            ((.transcript_path // "") | if . == "" then "_" else . end),
+            ((.context_window.current_usage // {}) | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0))
         ] | @tsv) catch ""' 2>/dev/null
 )
 then
@@ -351,12 +352,41 @@ if [ -n "$cwd" ]; then
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Context Window Usage (transcript-based calculation)
-# Reads actual token usage from transcript file for accuracy.
-# This is more accurate than context_window.total_input_tokens from JSON,
-# which excludes system prompt, tools, and memory.
-# See: github.com/anthropics/claude-code/issues/13652
-# Uses 20k baseline estimate at conversation start (before first response)
+# Reading the transcript
+# Both readers want the LAST matching entry of a file that can pass 100 MB, and
+# jq needs about 7 ms per MB. So grep drops the lines that cannot match before
+# jq parses anything, and only the end of the file is read; the whole file is
+# the fallback when the end has no match (a long turn with large tool results).
+# The grep patterns cannot match words quoted inside a message: within a JSON
+# string the quotes are escaped (\"type\":\"user\").
+# ─────────────────────────────────────────────────────────────────────────────
+TRANSCRIPT_TAIL=4000000   # bytes read from the end of the transcript first
+
+# $1: a reader function (transcript lines on stdin, prints its last match)
+# → REPLY. The tail can start in the middle of a line, so readers parse each
+# line with "fromjson?", which skips a broken one.
+from_transcript() {
+    REPLY=$(tail -c "$TRANSCRIPT_TAIL" "$transcript_path" 2>/dev/null | "$1")
+    [ -n "$REPLY" ] || REPLY=$("$1" < "$transcript_path" 2>/dev/null)
+}
+
+# Reader: context tokens of the last main-thread response
+last_context_tokens() {
+    LC_ALL=C grep -aF '"usage"' | jq -rR '
+        fromjson? | objects |
+        select(.message.usage? and .isSidechain != true and .isApiErrorMessage != true) |
+        .message.usage |
+        (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)
+    ' 2>/dev/null | tail -n 1
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Context Window Usage
+# Tokens of the last response, as a share of the whole context window. They
+# come from context_window.current_usage on stdin; when that is empty (no
+# response yet in this process, or right after /compact), from the last usage
+# entry in the transcript; then from Claude Code's own used_percentage; then
+# from a 20k estimate (conversation start, shown with "~").
 # ─────────────────────────────────────────────────────────────────────────────
 CONTEXT_SECTION=""
 
@@ -366,41 +396,23 @@ if [ -n "$ctx_size" ] && [ "$ctx_size" -gt 0 ] 2>/dev/null; then
     baseline=20000
     pct_prefix=""
 
-    if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-        # Calculate context from transcript: sum tokens from last message with usage data
-        context_length=$(jq -s '
-            map(select(.message.usage and .isSidechain != true and .isApiErrorMessage != true)) |
-            last |
-            if . then
-                (.message.usage.input_tokens // 0) +
-                (.message.usage.cache_read_input_tokens // 0) +
-                (.message.usage.cache_creation_input_tokens // 0)
-            else 0 end
-        ' < "$transcript_path" 2>/dev/null)
-
-        # Validate context_length is numeric
-        if ! [[ "$context_length" =~ ^[0-9]+$ ]]; then
-            context_length=0
+    if ! [[ "$ctx_tokens" =~ ^[0-9]+$ ]] || [ "$ctx_tokens" -eq 0 ]; then
+        ctx_tokens=0
+        if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
+            from_transcript last_context_tokens
+            [[ "$REPLY" =~ ^[0-9]+$ ]] && ctx_tokens=$REPLY
         fi
+    fi
 
-        if [ "$context_length" -gt 0 ]; then
-            pct=$((context_length * 100 / ctx_size))
-        elif [[ "$ctx_used_pct" =~ ^[0-9]+$ ]]; then
-            # Fall back to Claude Code's own pre-computed percentage
-            pct=$ctx_used_pct
-        else
-            # At conversation start, use baseline estimate
-            pct=$((baseline * 100 / ctx_size))
-            pct_prefix="~"
-        fi
+    if [ "$ctx_tokens" -gt 0 ]; then
+        pct=$((ctx_tokens * 100 / ctx_size))
+    elif [[ "$ctx_used_pct" =~ ^[0-9]+$ ]]; then
+        # Fall back to Claude Code's own pre-computed percentage
+        pct=$ctx_used_pct
     else
-        # Transcript not available yet
-        if [[ "$ctx_used_pct" =~ ^[0-9]+$ ]]; then
-            pct=$ctx_used_pct
-        else
-            pct=$((baseline * 100 / ctx_size))
-            pct_prefix="~"
-        fi
+        # At conversation start, use baseline estimate
+        pct=$((baseline * 100 / ctx_size))
+        pct_prefix="~"
     fi
 
     # Cap at 100%
@@ -489,27 +501,28 @@ fi
 # User's Last Message (extracted from transcript)
 # The last message the human typed, on one line, without control characters
 # ─────────────────────────────────────────────────────────────────────────────
-USER_MESSAGE=""
-
-if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-    # jq prints one line per message the human typed; tail keeps the last one.
-    # - Each transcript line is parsed by itself (-R, fromjson?), so the result
-    #   is the same for the whole file or only its end, and a line cut in half
-    #   is ignored.
-    # - Content is a string, or an array whose first text element is used.
-    # - "user" entries the human did not type are skipped: by flag or origin,
-    #   then by how the text starts, because several kinds carry no flag and
-    #   older transcripts have no origin.
-    # - Whitespace and control characters (\p{Cc}: U+0000-1F, U+007F-9F) become
-    #   one space, so an escape sequence in the message never reaches the
-    #   terminal. The text is cut first: gsub takes over a minute on 1 MB.
-    # - The tags Claude Code wraps around what was typed are left out, after
-    #   the skips, so they decide nothing about which entry is shown:
-    #     <command-name>/model</command-name>…<command-args>opus</command-args>
-    #       → /model opus   (the three tags come in either order; args optional)
-    #     <pasted_content id="a1">text</pasted_content id="a1">  → text
-    # Tested with jq 1.6, 1.7.1 and 1.8.2.
-    USER_MESSAGE=$(jq -Rr '
+# Reader: the last message the human typed.
+# jq prints one line per such message; tail keeps the last one.
+# - grep keeps only "user" entries and drops those that carry a tool result,
+#   which hold most of the bytes and never hold typed text.
+# - Each transcript line is parsed by itself (-R, fromjson?), so the result
+#   is the same for the whole file or only its end, and a line cut in half
+#   is ignored.
+# - Content is a string, or an array whose first text element is used.
+# - "user" entries the human did not type are skipped: by flag or origin,
+#   then by how the text starts, because several kinds carry no flag and
+#   older transcripts have no origin.
+# - Whitespace and control characters (\p{Cc}: U+0000-1F, U+007F-9F) become
+#   one space, so an escape sequence in the message never reaches the
+#   terminal. The text is cut first: gsub takes over a minute on 1 MB.
+# - The tags Claude Code wraps around what was typed are left out, after
+#   the skips, so they decide nothing about which entry is shown:
+#     <command-name>/model</command-name>…<command-args>opus</command-args>
+#       → /model opus   (the three tags come in either order; args optional)
+#     <pasted_content id="a1">text</pasted_content id="a1">  → text
+# Tested with jq 1.6, 1.7.1 and 1.8.2.
+last_user_message() {
+    LC_ALL=C grep -aF '"type":"user"' | LC_ALL=C grep -avF '"type":"tool_result"' | jq -Rr '
         fromjson? | objects |
         select(.type == "user") |
         select((.isMeta or .isSidechain or .isCompactSummary) | not) |
@@ -543,7 +556,13 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
         gsub("</?pasted_content[^>]*>"; " ") |
         gsub("  +"; " ") | ltrimstr(" ") | rtrimstr(" ") |
         select(. != "")
-    ' < "$transcript_path" 2>/dev/null | tail -n 1)
+    ' 2>/dev/null | tail -n 1
+}
+
+USER_MESSAGE=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
+    from_transcript last_user_message
+    USER_MESSAGE="$REPLY"
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
