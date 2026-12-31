@@ -29,7 +29,7 @@ Uninstall anytime with `~/.local/share/lps-statusline/uninstall.sh`.
 - **cache** — prompt-cache state: warm until when, or how much a cold cache re-writes ([below](#prompt-cache))
 - **quota** — 5-hour usage % and ⏱️ time until reset
 - **pace** — 💤 🔵 🟢 🟡 🟠 🔴 🔥 — how fast you're burning the 5-hour window
-- 💬 — your last message, on the second line (best-effort)
+- 💬 — the last message you typed, on the second line: one line, cut to fit the terminal (text written by skills, notifications or other sessions is skipped)
 
 And only when it matters: **7d:N%** (weekly quota past 65%), **⚡** (fast mode), **🚨🚨🚨** (a quota window exhausted — opt-in via `LPS_STATUSLINE_EXTRA_USAGE=1`).
 
@@ -68,7 +68,7 @@ Put them in front of the command in `~/.claude/settings.json`, or export them in
 
 ## Requirements
 
-- bash 4+, `jq`, `git` — Linux, macOS (Homebrew bash), or WSL, on any 256-color terminal
+- bash 4.2+, `jq` 1.6+, `git` — Linux, macOS (Homebrew bash), or WSL, on any 256-color terminal
 - Claude Code ≥ 2.1.214 for the quota and effort sections, ≥ 2.1.251 for the cache section (≥ 2.1.260 for miss causes) — each hides gracefully on older versions
 - quota is meaningful on Claude Pro/Max plans — API-key sessions have no rate limits to show
 

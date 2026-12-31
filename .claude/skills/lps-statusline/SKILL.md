@@ -11,7 +11,8 @@ network, no cache — Claude Code pipes a JSON payload to it on stdin per render
 
 ## How it works
 
-One jq call extracts everything from the JSON input:
+One jq call validates the JSON input and extracts everything from it (input
+that is not one JSON object prints `invalid input`):
 `model.id`/`display_name`, `effort.level`, `context_window.{context_window_size,used_percentage}`,
 `rate_limits.five_hour/.seven_day.{used_percentage,resets_at}` (epoch seconds),
 `prompt_cache.{caching_observed,warm,expires_at,misses,recache_tokens_if_cold}`
@@ -39,23 +40,36 @@ re-caches) and gains `✗2 tools` after misses (session count + last cause).
   (it escape-expands user data and corrupts the line).
 - **Separator**: `SEP=` — alternative styles are in comments right above it.
 - **Effort colors**: the `case "$effort_level"` block (low=gray … max=red).
-- **Model colors**: `get_model_color()`; families are matched in `parse_model()`.
+- **Model colors**: the `case "$MODEL_FORMATTED"` block right after
+  `parse_model()`, which matches the families. The version is read from
+  `model.id` first; the display name is only the fallback.
 - **Thresholds**: context 🧠 colors (40/70), 5h quota colors (50/75),
   7d visibility (`-gt 65`), pace emoji breakpoints (×100 integers).
 - **Cache section**: on by default — hide with `SHOW_CACHE=0` at the top, or
   `LPS_STATUSLINE_CACHE=0` (exported, or prefixed to `statusLine.command` in
   settings.json — verified to reach the script). Clock format via `CACHE_TIME_FORMAT` at the top (default
   `%Hh%M`, or `export LPS_STATUSLINE_TIME_FORMAT='%H:%M'`); miss-cause labels in
-  `cache_cause_label()`; token formatting in `format_tokens()`. Keep it a clock
+  `cache_cause_label()`; token formatting in `format_tokens()` (both leave
+  their result in `REPLY`; a new helper should too, instead of being called
+  through `$(…)`, which starts a process on every render). Keep it a clock
   time, not a countdown — the script isn't re-run while idle (except at cache
   expiry or every `statusLine.refreshInterval` seconds), so a countdown goes stale.
 - **🚨 extra-usage sirens**: opt-in — `SHOW_EXTRA_USAGE=1` at the top, or
   `export LPS_STATUSLINE_EXTRA_USAGE=1`.
-- **Second line (💬)**: built in the "User's Last Message" section; empty
-  `SECOND_LINE` suppresses it.
+- **Second line (💬)**: the last message the human typed, chosen and cleaned by
+  the jq program in the "User's Last Message" section. Entries Claude Code
+  wrote itself are skipped: by flag (`isMeta`, `isSidechain`,
+  `isCompactSummary`), by `origin.kind`, then by how the text starts (the
+  `startswith` list — a new kind of program-written entry goes there).
+  Whitespace and control characters become one space, and the tags around a
+  slash command or pasted text are left out. Keep the 2,000-character cut
+  before `gsub` (a 1 MB paste otherwise takes over a minute). The width comes
+  from `COLUMNS`, which Claude Code sets, and the line stays 4 columns narrower
+  than the terminal. An empty `SECOND_LINE` suppresses the line.
 - **New segment**: add the field to the single jq `@tsv` array (with the `"_"`
-  empty-placeholder pattern), build a `MY_SECTION` string, append it in the
-  "Assemble the Status Line" section following the existing pattern.
+  empty-placeholder pattern) and its variable at the same position in the
+  `read` list, build a `MY_SECTION` string, and add it to the `SECTIONS` list
+  in the "Assemble the Status Line" section, at the place it should appear.
 
 ## Testing a change
 
@@ -64,7 +78,9 @@ echo '{"cwd":"/tmp","model":{"id":"claude-fable-5","display_name":"Fable 5"},"ef
 ```
 
 Changes apply on the next render — no restart needed. If working from the
-cloned repo, also run `bash tests/render-test.sh`.
+cloned repo, also run `bash tests/render-test.sh`. A test that sets `COLUMNS`
+must send the script's stderr to `/dev/null`: with a terminal on stderr, bash
+replaces `COLUMNS` with the real width.
 
 ## Requirements / gotchas
 
@@ -73,4 +89,4 @@ cloned repo, also run `bash tests/render-test.sh`.
 - Cache section needs Claude Code ≥ 2.1.251 (miss causes ≥ 2.1.260); it
   appears after the first API response and hides when the provider reports no
   cache tokens (`caching_observed: false`).
-- bash 4+, jq, git. macOS needs Homebrew bash in the settings command.
+- bash 4.2+, jq 1.6+, git. macOS needs Homebrew bash in the settings command.
