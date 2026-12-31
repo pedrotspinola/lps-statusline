@@ -517,6 +517,36 @@ assert_contains "cwd that does not exist -> no git section" "$out" "gone | fable
 out=$(in_dir /)
 assert_contains "root directory is shown as /" "$out" "/ | fable5 |"
 
+# Paths with backslashes. jq's @tsv doubles each one, so the script has to undo
+# that before it shows or opens the path. On Windows every path has them.
+IS_WINDOWS=false
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) IS_WINDOWS=true ;; esac
+json_path() { printf '%s' "${1//\\/\\\\}"; }   # a path as it is written inside JSON
+
+# A Windows path as Claude Code sends it there; the folder need not exist
+out=$(in_dir "$(json_path 'C:\Users\me\my project')")
+assert_contains "Windows path -> the last folder is the name" "$out" "my project | fable5 |"
+assert_not_contains "Windows path -> no doubled backslash, no parent folders" "$out" "Users"
+out=$(in_dir "$(json_path 'C:\Users\me\trailing\')")
+assert_contains "Windows path with a trailing backslash" "$out" "trailing | fable5 |"
+out=$(in_dir 'C:/Users/me/forward')
+assert_contains "Windows path with forward slashes" "$out" "forward | fable5 |"
+
+if $IS_WINDOWS; then
+    # A real repository, reached through its Windows path
+    new_repo winrepo
+    out=$(in_dir "$(json_path "$(cygpath -w "$GIT_TMP/winrepo")")")
+    assert_contains "Windows path of a real repo gets its git section" "$out" "winrepo | winrepo(main) | ✓ 0 | fable5 |"
+else
+    # A network path would make Windows look for the server, so only here
+    out=$(in_dir "$(json_path '\\server\share\team dir')")
+    assert_contains "Windows network path" "$out" "team dir | fable5 |"
+    # Elsewhere a backslash can be part of a folder name, and stays in it
+    new_repo 'back\slash'
+    out=$(in_dir "$(json_path "$GIT_TMP/back\\slash")")
+    assert_contains "backslash in a folder name: shown once, git section kept" "$out" 'back\slash | back\slash(main) | ✓ 0 | fable5 |'
+fi
+
 rm -rf "$GIT_TMP"
 
 # ─── Colors ───────────────────────────────────────────────────────────────────
@@ -563,10 +593,39 @@ assert_contains "invalid input still exits 0" "[$?]" "[0]"
 
 # The path reaches the script with its backslashes doubled (jq's @tsv)
 tmp_dir=$(mktemp -d)
-mkdir "$tmp_dir/back\\slash"
-printf '%s\n' '{"type":"user","message":{"content":"found it"}}' > "$tmp_dir/back\\slash/t.jsonl"
-out=$(render '{"cwd":"/tmp","transcript_path":"'"$tmp_dir"'/back\\slash/t.jsonl"}')
+if $IS_WINDOWS; then
+    slash_path=$(cygpath -w "$tmp_dir/t.jsonl")   # C:\...\t.jsonl
+else
+    mkdir "$tmp_dir/back\\slash"                   # a backslash inside a name
+    slash_path="$tmp_dir/back\\slash/t.jsonl"
+fi
+printf '%s\n' '{"type":"user","message":{"content":"found it"}}' > "$slash_path"
+out=$(render '{"cwd":"/tmp","transcript_path":"'"$(json_path "$slash_path")"'"}')
 assert_contains "transcript path with a backslash is opened" "$out" "💬 found it"
+
+# A native Windows jq.exe ends every line with CRLF. A jq wrapper placed first
+# in PATH does the same, so this is checked on every system.
+fake_bin="$tmp_dir/bin"
+mkdir "$fake_bin"
+printf '#!/bin/sh\n"%s" "$@" | tr -d "\\r" | awk %s\n' "$(command -v jq)" "'{ printf \"%s\\r\\n\", \$0 }'" > "$fake_bin/jq"
+chmod +x "$fake_bin/jq"
+if [[ " $(echo '{}' | "$fake_bin/jq" -c . | to_hex) " == *" 0d 0a "* ]]; then
+    PASS=$((PASS + 1)); echo "  ok: control: the jq wrapper writes CRLF"
+else
+    FAIL=$((FAIL + 1)); echo "FAIL: control: the jq wrapper writes CRLF"
+fi
+crlf_transcript="$tmp_dir/crlf.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"typed with a CRLF jq"}}' '{"type":"assistant","message":{"usage":{"input_tokens":100000}}}' > "$crlf_transcript"
+crlf_input() { printf '{"cwd":"/tmp","transcript_path":"%s","model":{"id":"claude-fable-5","display_name":"Fable 5"},"context_window":{"context_window_size":1000000,%s}}' "$(json_path "$crlf_transcript")" "$1"; }
+crlf_raw() { crlf_input "$1" | PATH="$fake_bin:$PATH" bash "$STATUSLINE" 2>/dev/null; }
+
+out=$(crlf_raw '"current_usage":{"input_tokens":250000}' | sed -e 's/\x1b\[[0-9;]*m//g')
+assert_contains "CRLF from jq: the last stdin field is still read" "$out" "🧠 25%"
+out=$(crlf_raw '"used_percentage":33,"current_usage":null' | sed -e 's/\x1b\[[0-9;]*m//g')
+assert_contains "CRLF from jq: tokens from the transcript are still read" "$out" "🧠 10%"
+assert_contains "CRLF from jq: the last message is still read" "$out" "💬 typed with a CRLF jq"
+hex=$(crlf_raw '"current_usage":{"input_tokens":250000}' | to_hex)
+assert_not_contains "CRLF from jq: no carriage return reaches the output" " $hex " " 0d "
 rm -rf "$tmp_dir"
 
 # ─── Summary ──────────────────────────────────────────────────────────────────
