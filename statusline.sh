@@ -106,10 +106,12 @@ SEP="${GRV_GRAY} | ${RESET}"
 # JSON object. No row → "invalid input". That includes valid JSON that is not an
 # object ([], "x", 42, null): Claude Code always sends an object. If a field has
 # an unexpected type, the row is empty, and so are all the fields.
+# The row is read whole first: a native Windows jq.exe ends its lines with CRLF,
+# and the CR would stay glued to the last field.
 # Use IFS=$'\t' to split only on tabs (display_name may contain spaces)
 # IMPORTANT: Use "_" placeholder for empty strings to prevent bash read from
 # collapsing consecutive tabs (empty fields get skipped otherwise)
-if ! IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used five_reset seven_used seven_reset fast_mode ctx_used_pct pc_observed pc_warm pc_expires pc_misses pc_cause pc_recache transcript_path ctx_tokens < <(
+if ! IFS= read -r row < <(
     jq -rs '
         .[0] | select(type == "object") |
         try ([
@@ -138,6 +140,8 @@ then
     printf 'invalid input'
     exit 0
 fi
+row=${row%$'\r'}
+IFS=$'\t' read -r cwd model_id model_display ctx_size effort_level five_used five_reset seven_used seven_reset fast_mode ctx_used_pct pc_observed pc_warm pc_expires pc_misses pc_cause pc_recache transcript_path ctx_tokens <<< "$row"
 # Convert placeholders back to empty strings
 [ "$cwd" = "_" ] && cwd=""
 [ "$model_id" = "_" ] && model_id=""
@@ -152,7 +156,10 @@ fi
 [ "$pc_cause" = "_" ] && pc_cause=""
 [ "$pc_recache" = "_" ] && pc_recache=""
 [ "$transcript_path" = "_" ] && transcript_path=""
-transcript_path=${transcript_path//\\\\/\\}   # undo @tsv's doubled backslashes: this path is opened
+# @tsv doubles every backslash. These two are paths that get opened, and on
+# Windows every path has backslashes (C:\Users\me\project).
+cwd=${cwd//\\\\/\\}
+transcript_path=${transcript_path//\\\\/\\}
 ctx_used_pct=${ctx_used_pct%.*}   # truncate decimals
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -260,9 +267,15 @@ fi
 # Last component of a path or URL → REPLY, as basename does: trailing slashes
 # are ignored and "/" stays "/"
 base_name() {
-    REPLY="${1%"${1##*[!/]}"}"
+    local path="$1" windows_path='^([A-Za-z]:[\\/]|\\\\)'
+    # C:\Users\me\project or \\server\share\dir: the separators are backslashes.
+    # Elsewhere a backslash is an ordinary character of a name and is kept.
+    if [[ "$path" =~ $windows_path ]]; then
+        path="${path//\\//}"
+    fi
+    REPLY="${path%"${path##*[!/]}"}"
     REPLY="${REPLY##*/}"
-    if [ -z "$REPLY" ] && [ -n "$1" ]; then
+    if [ -z "$REPLY" ] && [ -n "$path" ]; then
         REPLY="/"
     fi
 }
@@ -368,6 +381,7 @@ TRANSCRIPT_TAIL=4000000   # bytes read from the end of the transcript first
 from_transcript() {
     REPLY=$(tail -c "$TRANSCRIPT_TAIL" "$transcript_path" 2>/dev/null | "$1")
     [ -n "$REPLY" ] || REPLY=$("$1" < "$transcript_path" 2>/dev/null)
+    REPLY=${REPLY%$'\r'}   # CRLF from a native Windows jq.exe
 }
 
 # Reader: context tokens of the last main-thread response
