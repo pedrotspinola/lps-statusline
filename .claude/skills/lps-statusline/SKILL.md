@@ -13,7 +13,7 @@ network, no cache — Claude Code pipes a JSON payload to it on stdin per render
 
 One jq call validates the JSON input and extracts everything from it (input
 that is not one JSON object prints `invalid input`):
-`model.id`/`display_name`, `effort.level`, `context_window.{context_window_size,used_percentage}`,
+`model.id`/`display_name`, `effort.level`, `context_window.{context_window_size,used_percentage,current_usage}`,
 `rate_limits.five_hour/.seven_day.{used_percentage,resets_at}` (epoch seconds),
 `prompt_cache.{caching_observed,warm,expires_at,misses,recache_tokens_if_cold}`
 and `prompt_cache.last_miss_cause.causes[0]`,
@@ -56,6 +56,17 @@ re-caches) and gains `✗2 tools` after misses (session count + last cause).
   expiry or every `statusLine.refreshInterval` seconds), so a countdown goes stale.
 - **🚨 extra-usage sirens**: opt-in — `SHOW_EXTRA_USAGE=1` at the top, or
   `export LPS_STATUSLINE_EXTRA_USAGE=1`.
+- **Context 🧠**: tokens of the last response as a share of
+  `context_window_size`. They come from `current_usage` on stdin; when that is
+  empty, from the last usage entry in the transcript; then from
+  `used_percentage`; then from a 20k estimate, shown as `~N%`.
+- **Transcript reads**: the context fallback and the second line read the
+  session transcript through `from_transcript <reader>`: the last
+  `TRANSCRIPT_TAIL` bytes first (4 MB), the whole file only when those have no
+  match. A reader gets transcript lines on stdin, drops the ones that cannot
+  match with `grep -F` before jq parses anything, and parses with `fromjson?`
+  (the tail can start in the middle of a line). Do not go back to parsing the
+  whole file with jq: render time then grows by about 7 ms per MB, per reader.
 - **Second line (💬)**: the last message the human typed, chosen and cleaned by
   the jq program in the "User's Last Message" section. Entries Claude Code
   wrote itself are skipped: by flag (`isMeta`, `isSidechain`,
