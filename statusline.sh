@@ -503,6 +503,11 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
     # - Whitespace and control characters (\p{Cc}: U+0000-1F, U+007F-9F) become
     #   one space, so an escape sequence in the message never reaches the
     #   terminal. The text is cut first: gsub takes over a minute on 1 MB.
+    # - The tags Claude Code wraps around what was typed are left out, after
+    #   the skips, so they decide nothing about which entry is shown:
+    #     <command-name>/model</command-name>…<command-args>opus</command-args>
+    #       → /model opus   (the three tags come in either order; args optional)
+    #     <pasted_content id="a1">text</pasted_content id="a1">  → text
     # Tested with jq 1.6, 1.7.1 and 1.8.2.
     USER_MESSAGE=$(jq -Rr '
         fromjson? | objects |
@@ -525,7 +530,19 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
             "<task-notification>",
             "<teammate-message ",
             "Another Claude session sent a message: <teammate-message "
-        )] | any | not)
+        )] | any | not) |
+        if startswith("<command-") then
+            (
+                (capture("<command-name>(?<n>[^<]*)</command-name>").n) as $name |
+                ((capture("<command-args>(?<a>.*?)(</command-args>|$)").a) // "") as $args |
+                ($name + " " + $args) | ltrimstr(" ") | rtrimstr(" ") | select(. != "")
+            ) // .
+        else
+            .
+        end |
+        gsub("</?pasted_content[^>]*>"; " ") |
+        gsub("  +"; " ") | ltrimstr(" ") | rtrimstr(" ") |
+        select(. != "")
     ' < "$transcript_path" 2>/dev/null | tail -n 1)
 fi
 
