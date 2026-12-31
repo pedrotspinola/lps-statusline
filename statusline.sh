@@ -472,7 +472,7 @@ fi
 
 # ─────────────────────────────────────────────────────────────────────────────
 # User's Last Message (extracted from transcript)
-# The last message the human typed, on one line
+# The last message the human typed, on one line, without control characters
 # ─────────────────────────────────────────────────────────────────────────────
 USER_MESSAGE=""
 
@@ -485,8 +485,9 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
     # - "user" entries the human did not type are skipped: by flag or origin,
     #   then by how the text starts, because several kinds carry no flag and
     #   older transcripts have no origin.
-    # - Every run of whitespace becomes one space. The text is cut first: gsub
-    #   takes over a minute on 1 MB.
+    # - Whitespace and control characters (\p{Cc}: U+0000-1F, U+007F-9F) become
+    #   one space, so an escape sequence in the message never reaches the
+    #   terminal. The text is cut first: gsub takes over a minute on 1 MB.
     # Tested with jq 1.6, 1.7.1 and 1.8.2.
     USER_MESSAGE=$(jq -Rr '
         fromjson? | objects |
@@ -500,7 +501,7 @@ if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
             .
         end |
         strings | .[0:2000] |
-        gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ") |
+        gsub("[\\s\\p{Cc}]+"; " ") | ltrimstr(" ") | rtrimstr(" ") |
         select(. != "") |
         select([startswith(
             "[Request interrupted",
