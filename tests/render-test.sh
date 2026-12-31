@@ -79,6 +79,32 @@ assert_not_contains "no effort field -> no parentheses" "$out" "("
 out=$(render '{"cwd":"/tmp","model":{"id":"claude-haiku-4-5-20251001","display_name":"Haiku"},"context_window":{"context_window_size":200000},'$RL'}')
 assert_contains "haiku4.5" "$out" "haiku4.5"
 
+# id|display name|expected. The version comes from the id; the display name is
+# only the fallback. A date or a context size (1M) is never a version.
+while IFS='|' read -r id display want; do
+    out=$(render '{"cwd":"/tmp","model":{"id":"'"$id"'","display_name":"'"$display"'"},"context_window":{"context_window_size":200000}}')
+    assert_contains "model '$id' / '$display' -> $want" "$out" "tmp | $want |"
+done <<'CASES'
+claude-fable-5-2|Fable 5.2|fable5.2
+claude-opus-4-8[1m]|Opus (1M context)|opus4.8
+claude-opus-4-8[1m]|Opus 4.8 (1M context)|opus4.8
+claude-opus-4-20250514|Opus|opus4
+claude-opus-4-1-20250805|Opus|opus4.1
+claude-3-5-sonnet-20241022|Sonnet|sonnet3.5
+claude-3-opus-20240229|Opus|opus3
+us.anthropic.claude-opus-4-8-v1:0|Opus|opus4.8
+anthropic.claude-sonnet-4-20250514-v1:0|Sonnet|sonnet4
+claude-sonnet-4-5@20250929|Sonnet|sonnet4.5
+anthropic/claude-opus-4.8|Opus|opus4.8
+claude-sonnet-4-1m|Sonnet|sonnet4
+claude-opus-20260101|Opus|opus
+|Opus 4.6|opus4.6
+|Claude 3.5 Sonnet|sonnet3.5
+|Opus (1M context)|opus
+|Opus (beta 2)|opus
+|(1M context) Opus 4.6|opus4.6
+CASES
+
 # ─── Fast mode ────────────────────────────────────────────────────────────────
 
 out=$(render '{"cwd":"/tmp","model":{"id":"claude-opus-4-8","display_name":"Opus"},"effort":{"level":"high"},"fast_mode":true,"context_window":{"context_window_size":1000000},'$RL'}')
