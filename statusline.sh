@@ -651,89 +651,32 @@ fi
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Assemble the Status Line
-# Order: workdir | git | model(effort) | fast | context | cache | usage | 7d | extra | pace
+# Sections in display order; an empty one is skipped, with its separator
 # ─────────────────────────────────────────────────────────────────────────────
-OUTPUT=""
-
-# Working directory section (colored by Claude project markers)
-if [ -n "$WORKDIR_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${WORKDIR_SECTION}"
-fi
-
-# Git section: repo(branch) | files (only if in git repo)
-if [ -n "$GIT_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${GIT_SECTION}"
-fi
-
-# Model section
+MODEL_SECTION=""
 if [ -n "$MODEL_FORMATTED" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${MODEL_COLOR}${MODEL_FORMATTED}${RESET}${EFFORT_SECTION}"
+    MODEL_SECTION="${MODEL_COLOR}${MODEL_FORMATTED}${RESET}${EFFORT_SECTION}"
 fi
 
-# Fast mode section (⚡ only when fast mode is active)
-if [ -n "$FAST_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${FAST_SECTION}"
-fi
+SECTIONS=(
+    "$WORKDIR_SECTION"      # colored by Claude project markers
+    "$GIT_SECTION"          # repo(branch) | files, only in a git repo
+    "$MODEL_SECTION"        # model(effort)
+    "$FAST_SECTION"         # ⚡ only when fast mode is active
+    "$CONTEXT_SECTION"      # 🧠 context window percentage
+    "$CACHE_SECTION"        # cache until 19h42 | cache cold 90k (+ ✗N cause)
+    "$USAGE_SECTION"        # 5h limit + reset time
+    "$SEVEN_DAY_SECTION"    # 7d:N%, only above 65%
+    "$EXTRA_SECTION"        # 🚨🚨🚨 opt-in, only when a window is exhausted
+    "$PACE_SECTION"         # 💤🔵🟢🟡🟠🔴🔥 consumption rate (far right)
+)
 
-# Context section
-if [ -n "$CONTEXT_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
+OUTPUT=""
+for section in "${SECTIONS[@]}"; do
+    if [ -n "$section" ]; then
+        OUTPUT="${OUTPUT}${OUTPUT:+$SEP}${section}"
     fi
-    OUTPUT="${OUTPUT}${CONTEXT_SECTION}"
-fi
-
-# Prompt cache section: cache until 19h42 | cache cold 90k (+ ✗N cause)
-if [ -n "$CACHE_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${CACHE_SECTION}"
-fi
-
-# Claude.ai usage quota section (5h limit + reset time)
-if [ -n "$USAGE_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${USAGE_SECTION}"
-fi
-
-# 7-day section (only if > 65%): 7d:N%
-if [ -n "$SEVEN_DAY_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${SEVEN_DAY_SECTION}"
-fi
-
-# Extra usage section (opt-in, only when a window is exhausted): 🚨🚨🚨
-if [ -n "$EXTRA_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${EXTRA_SECTION}"
-fi
-
-# Pace indicator (far right): 💤🔵🟢🟡🟠🔴🔥 based on consumption rate
-if [ -n "$PACE_SECTION" ]; then
-    if [ -n "$OUTPUT" ]; then
-        OUTPUT="${OUTPUT}${SEP}"
-    fi
-    OUTPUT="${OUTPUT}${PACE_SECTION}"
-fi
+done
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Build Second Line: User's Last Message
