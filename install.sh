@@ -197,7 +197,7 @@ read -rp "Install the Claude Code customization skill? [Y/n] " skill_choice
 if [[ ! "$skill_choice" =~ ^[Nn]$ ]]; then
     mkdir -p "$HOME/.claude/skills"
     rm -rf "$HOME/.claude/skills/lps-statusline"
-    cp -r "$SCRIPT_DIR/.claude/skills/lps-statusline" "$HOME/.claude/skills/"
+    cp -R "$SCRIPT_DIR/.claude/skills/lps-statusline" "$HOME/.claude/skills/"
     echo -e "${GREEN}✓ Skill installed to ~/.claude/skills/lps-statusline${NC}"
 fi
 
