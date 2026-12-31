@@ -726,16 +726,21 @@ fi
 SECOND_LINE=""
 
 if [ -n "$USER_MESSAGE" ]; then
-    # Get terminal width, default to 80 if unavailable
-    term_width=$(tput cols 2>/dev/null || echo 80)
+    # Terminal width: Claude Code sets COLUMNS; 80 if it is absent or invalid
+    term_width=80
+    [[ "$COLUMNS" =~ ^[1-9][0-9]*$ ]] && term_width=$COLUMNS
 
-    # Reserve space for "💬 " prefix (emoji + space = ~3 visible chars)
-    max_msg_len=$((term_width - 5))
-    [ "$max_msg_len" -lt 20 ] && max_msg_len=20
+    # Claude Code can cut a line that is not at least 4 columns narrower than
+    # the terminal, and "💬 " takes 3 columns. The rest is for the message,
+    # "..." included; at least 20 characters are kept whatever the width.
+    # This counts characters, not columns: emoji or CJK inside the message take
+    # 2 columns each and can still make the line wider.
+    max_msg_len=$((term_width - 7))
+    [ "$max_msg_len" -lt 23 ] && max_msg_len=23
 
     # Truncate message if needed
     if [ "${#USER_MESSAGE}" -gt "$max_msg_len" ]; then
-        USER_MESSAGE="${USER_MESSAGE:0:$max_msg_len}..."
+        USER_MESSAGE="${USER_MESSAGE:0:$((max_msg_len - 3))}..."
     fi
 
     SECOND_LINE="${GRV_GRAY}💬 ${USER_MESSAGE}${RESET}"
