@@ -196,6 +196,162 @@ else
 fi
 rm -f "$tmp_transcript"
 
+# ─── Second line: the last message the human typed ────────────────────────────
+
+msg_transcript=$(mktemp)
+msg_input='{"cwd":"/tmp","transcript_path":"'"$msg_transcript"'","model":{"id":"claude-fable-5","display_name":"Fable 5"},"context_window":{"context_window_size":1000000}}'
+
+# Everything after the first output line, bytes untouched.
+# Usage: line2_raw <COLUMNS value, or "unset"> <transcript line>...
+# stderr goes to /dev/null because bash replaces COLUMNS with the real width
+# when stderr is a terminal, as it is when this suite is run by hand.
+line2_raw() {
+    local width="$1"
+    shift
+    printf '%s\n' "$@" > "$msg_transcript"
+    (
+        if [ "$width" = "unset" ]; then unset COLUMNS; else export COLUMNS="$width"; fi
+        echo "$msg_input" | bash "$STATUSLINE" 2>/dev/null | sed 1d
+    )
+}
+
+# Same, minus the one color code the script puts at each end. Codes that came
+# from the message stay in, so a comparison sees them.
+line2() {
+    local line
+    line=$(line2_raw "$@")
+    line=${line#$'\033[90m'}
+    printf '%s' "${line%$'\033[0m'}"
+}
+
+assert_equals() {
+    local label="$1" output="$2" expected="$3"
+    if [ "$output" = "$expected" ]; then
+        PASS=$((PASS + 1))
+        echo "  ok: $label"
+    else
+        FAIL=$((FAIL + 1))
+        echo "FAIL: $label"
+        printf '      expected: %q\n' "$expected"
+        printf '      got:      %q\n' "$output"
+    fi
+}
+
+HUMAN='{"type":"user","origin":{"kind":"human"},"message":{"content":"typed by hand"}}'
+
+# M1: the whole message on one line, not its last line
+out=$(line2 200 '{"type":"user","message":{"content":"fix the login bug\nhere is the log:\nERROR at line 42"}}')
+assert_equals "multi-line message is flattened, not cut to its last line" "$out" "💬 fix the login bug here is the log: ERROR at line 42"
+
+out=$(line2 200 '{"type":"user","message":{"content":"\n\t two\t\ttabs,\r\n\r\n  spaces  \n"}}')
+assert_equals "whitespace runs become one space, ends trimmed" "$out" "💬 two tabs, spaces"
+
+out=$(line2 200 '{"type":"user","message":{"content":"older"}}' "$HUMAN" '{"type":"assistant","message":{"content":[{"type":"text","text":"reply"}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","content":"tool output"}]}}')
+assert_equals "last human message wins over replies and tool results" "$out" "💬 typed by hand"
+
+# M2: "user" entries the human did not type, each one after a human message
+not_typed=(
+    'isMeta caveat|{"type":"user","isMeta":true,"message":{"content":"Caveat: generated while running local commands."}}'
+    'isMeta skill text|{"type":"user","isMeta":true,"sourceToolUseID":"toolu_1","message":{"content":[{"type":"text","text":"Skill\ninstructions"}]}}'
+    'isSidechain|{"type":"user","isSidechain":true,"message":{"content":"prompt for a subagent"}}'
+    'isCompactSummary|{"type":"user","isCompactSummary":true,"message":{"content":"summary of the conversation"}}'
+    'task notification|{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>\n<task-id>x</task-id>"}}'
+    'task notification without origin|{"type":"user","message":{"content":"<task-notification>\n<task-id>x</task-id>"}}'
+    'task notification without tag|{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"agents were stopped"}}'
+    'teammate message|{"type":"user","message":{"content":"<teammate-message teammate_id=\"lead\">\nhi\n</teammate-message>"}}'
+    'message from another session|{"type":"user","message":{"content":"Another Claude session sent a message:\n<teammate-message teammate_id=\"x\">\nhi\n</teammate-message>"}}'
+    'output of a ! command|{"type":"user","message":{"content":"<bash-stdout>files</bash-stdout><bash-stderr></bash-stderr>"}}'
+    'output of a slash command|{"type":"user","message":{"content":"<local-command-stdout>Set model</local-command-stdout>"}}'
+    'interrupted request|{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}'
+    'blank text|{"type":"user","message":{"content":" \n\t "}}'
+)
+for entry in "${not_typed[@]}"; do
+    out=$(line2 200 "$HUMAN" "${entry#*|}")
+    assert_equals "not shown: ${entry%%|*}" "$out" "💬 typed by hand"
+done
+
+# The same rules must not hide what the human did type
+out=$(line2 200 "$HUMAN" '{"type":"user","isMeta":false,"isSidechain":false,"isCompactSummary":false,"message":{"content":"flags are false"}}')
+assert_equals "false flags do not hide a message" "$out" "💬 flags are false"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"why does <task-notification> show up?"}}')
+assert_equals "a tag in the middle of the text does not hide it" "$out" "💬 why does <task-notification> show up?"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":"<bash-input>ls</bash-input>"}}')
+assert_equals "a ! command stays shown" "$out" "💬 <bash-input>ls</bash-input>"
+out=$(line2 200 "$HUMAN" '{"type":"user","message":{"content":[{"type":"image","source":{}},{"type":"text","text":"look at this"}]}}')
+assert_equals "text next to an image is shown" "$out" "💬 look at this"
+
+# M3: a transcript line cut in half (end of the file only, or mid-write)
+out=$(line2 200 'er","message":{"content":"first half missing"}}' "$HUMAN" '{"type":"user","message":{"content":"second half mis')
+assert_equals "half lines at either end are ignored" "$out" "💬 typed by hand"
+
+# M4: no control character from the message reaches the terminal. Checked on
+# the bytes: C0 and DEL are one byte, C1 (U+0080-U+009F) is c2 80 to c2 9f.
+to_hex() { od -An -v -tx1 | tr -s ' \n' ' ' | sed 's/^ //; s/ $//'; }
+has_control() { [[ " $1" =~ \ ([01][0-9a-f]|7f|c2\ [89][0-9a-f]) ]]; }
+
+for sample in 'a\033[31mb' 'a\000b' 'a\177b' 'a\302\233b' 'a\nb'; do
+    # shellcheck disable=SC2059  # the escapes are meant to be expanded
+    if has_control "$(printf "$sample" | to_hex)"; then
+        PASS=$((PASS + 1)); echo "  ok: control: the byte check sees $sample"
+    else
+        FAIL=$((FAIL + 1)); echo "FAIL: control: the byte check misses $sample"
+    fi
+done
+
+hex=$(line2_raw 200 '{"type":"user","message":{"content":"pasted \u001b[31mred log\u001b[2J \u0000nul \u0007bel \u007fdel \u0085nel \u009b31mcsi end"}}' | to_hex)
+hex=${hex% 0a}                    # BSD sed ends its output with a newline
+hex=${hex#1b 5b 39 30 6d }        # the script's own gray ...
+hex=${hex% 1b 5b 30 6d}           # ... and reset
+if [ -n "$hex" ] && ! has_control "$hex"; then
+    PASS=$((PASS + 1)); echo "  ok: no control character from the message in the output"
+else
+    FAIL=$((FAIL + 1)); echo "FAIL: no control character from the message in the output"; echo "      got: $hex"
+fi
+out=$(line2 200 '{"type":"user","message":{"content":"pasted \u001b[31mred log\u001b[2J end\u0007\u009b"}}')
+assert_equals "control characters collapse like whitespace" "$out" "💬 pasted [31mred log [2J end"
+
+out=$(line2 200 '{"type":"user","message":{"content":"a ação não é só às 18h… 🎉 «olá» ñ ü 日本"}}')
+assert_equals "accents, emoji and other printable text unchanged" "$out" "💬 a ação não é só às 18h… 🎉 «olá» ñ ü 日本"
+
+# M5: a very long paste must not hold up the render
+printf -v long_paste 'word\\n%.0s' {1..60000}
+SECONDS=0
+out=$(line2 60 '{"type":"user","message":{"content":"'"$long_paste"'"}}')
+took=$SECONDS
+assert_contains "long paste is shown" "$out" "💬 word word word"
+if [ "$took" -le 3 ]; then
+    PASS=$((PASS + 1)); echo "  ok: long paste renders within 3 s"
+else
+    FAIL=$((FAIL + 1)); echo "FAIL: long paste renders within 3 s (took $took)"
+fi
+
+# M6: width. 💬 and its space take 3 columns; the text here is ASCII, so its
+# length is its width.
+printf -v msg_200 'x%.0s' {1..200}
+msg_of() { printf '{"type":"user","message":{"content":"%s"}}' "${msg_200:0:$1}"; }
+columns_of() { local text="${1#💬 }"; echo $((${#text} + 3)); }
+
+while read -r width expected; do
+    out=$(line2 "$width" "$(msg_of 200)")
+    assert_equals "COLUMNS=$width: truncated line takes $expected columns" "$(columns_of "$out")" "$expected"
+    assert_contains "COLUMNS=$width: truncated line ends with the marker" "$out" "x..."
+done <<'WIDTHS'
+60 56
+158 154
+unset 76
+abc 76
+0 76
+-5 76
+10 26
+WIDTHS
+
+out=$(line2 60 "$(msg_of 53)")
+assert_equals "longest message that fits is not cut" "$out" "💬 ${msg_200:0:53}"
+out=$(line2 60 "$(msg_of 54)")
+assert_equals "one character more is cut" "$out" "💬 ${msg_200:0:50}..."
+
+rm -f "$msg_transcript"
+
 # R3: unknown model family must not get its version appended twice
 out=$(render '{"cwd":"/tmp","model":{"id":"claude-neo-2","display_name":"Neo 2"},"context_window":{"context_window_size":200000}}')
 assert_contains "unknown family keeps display name as-is" "$out" "Neo 2"
