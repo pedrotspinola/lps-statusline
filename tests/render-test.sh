@@ -388,6 +388,83 @@ out=$(render '{"cwd":"/tmp","model":{"id":"claude-fable-5","display_name":"Fable
 assert_contains "7d shown without five_hour" "$out" "7d:90%"
 assert_not_contains "no 5h section without five_hour" "$out" "⏱️"
 
+# ─── Git section ──────────────────────────────────────────────────────────────
+
+# Temporary repositories. The identity goes on each command, so no git config
+# outside them is read for it or changed.
+GIT_TMP=$(mktemp -d)
+tgit() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+new_repo() { # $1: folder name; one commit on branch main, no remote
+    tgit init -q "$GIT_TMP/$1"
+    tgit -C "$GIT_TMP/$1" symbolic-ref HEAD refs/heads/main
+    echo a > "$GIT_TMP/$1/a"
+    tgit -C "$GIT_TMP/$1" add a
+    tgit -C "$GIT_TMP/$1" commit -q -m a
+}
+add_files() { # $1: folder name, $2: how many untracked files
+    local i
+    for ((i = 1; i <= $2; i++)); do echo x > "$GIT_TMP/$1/new $i"; done
+}
+in_dir() { render '{"cwd":"'"$1"'","model":{"id":"claude-fable-5","display_name":"Fable 5"}}'; }
+
+new_repo no-remote
+mkdir -p "$GIT_TMP/no-remote/in/side"
+out=$(in_dir "$GIT_TMP/no-remote/in/side")
+assert_contains "no remote -> name of the root folder; clean -> ✓ 0" "$out" "side | no-remote(main) | ✓ 0 | fable5 |"
+out=$(in_dir "$GIT_TMP/no-remote/")
+assert_contains "trailing slash in cwd" "$out" "no-remote | no-remote(main) | ✓ 0 | fable5 |"
+
+new_repo folder
+tgit -C "$GIT_TMP/folder" remote add origin git@github.com:user/from-url.git
+out=$(in_dir "$GIT_TMP/folder")
+assert_contains "remote -> name from the URL, without .git" "$out" "folder | from-url(main) | ✓ 0 | fable5 |"
+tgit -C "$GIT_TMP/folder" remote set-url origin https://example.com/user/from-url.git/
+out=$(in_dir "$GIT_TMP/folder")
+assert_contains "trailing slash in the URL" "$out" "folder | from-url(main) | ✓ 0 | fable5 |"
+
+new_repo changes
+for want in "1 △" "5 △" "6 ●"; do
+    add_files changes "${want% *}"
+    out=$(in_dir "$GIT_TMP/changes")
+    assert_contains "${want% *} changed file(s) -> ${want#* } ${want% *}" "$out" "changes | changes(main) | ${want#* } ${want% *} | fable5 |"
+done
+
+# The status line "?? aa" is also a pattern that matches the two other files:
+# it must be counted as text, not expanded into their names
+new_repo globs
+touch "$GIT_TMP/globs/aa" "$GIT_TMP/globs/xx aa" "$GIT_TMP/globs/yy aa"
+out=$(in_dir "$GIT_TMP/globs")
+assert_contains "status lines are not expanded as patterns" "$out" "globs | globs(main) | △ 3 | fable5 |"
+
+new_repo branches
+tgit -C "$GIT_TMP/branches" checkout -q -b feat/deep/name
+out=$(in_dir "$GIT_TMP/branches")
+assert_contains "branch name with slashes" "$out" "branches | branches(feat/deep/name) | ✓ 0 | fable5 |"
+tgit -C "$GIT_TMP/branches" checkout -q --detach
+short_hash=$(tgit -C "$GIT_TMP/branches" rev-parse --short HEAD)
+out=$(in_dir "$GIT_TMP/branches")
+assert_contains "detached HEAD -> @<short hash>" "$out" "branches | branches(@$short_hash) | ✓ 0 | fable5 |"
+
+new_repo "my repo"
+out=$(in_dir "$GIT_TMP/my repo")
+assert_contains "folder name with a space" "$out" "my repo | my repo(main) | ✓ 0 | fable5 |"
+
+# A bare repo without a remote has no name: the other fields must not move
+tgit init -q --bare "$GIT_TMP/bare"
+tgit -C "$GIT_TMP/bare" symbolic-ref HEAD refs/heads/main
+out=$(in_dir "$GIT_TMP/bare")
+assert_contains "empty repo name does not shift branch and count" "$out" "bare | (main) | ✓ 0 | fable5 |"
+
+mkdir "$GIT_TMP/plain"
+out=$(in_dir "$GIT_TMP/plain")
+assert_contains "not a repo -> no git section" "$out" "plain | fable5 |"
+out=$(in_dir "$GIT_TMP/gone")
+assert_contains "cwd that does not exist -> no git section" "$out" "gone | fable5 |"
+out=$(in_dir /)
+assert_contains "root directory is shown as /" "$out" "/ | fable5 |"
+
+rm -rf "$GIT_TMP"
+
 # ─── Colors ───────────────────────────────────────────────────────────────────
 
 # C1: every color is a palette index, so the terminal's light/dark theme picks
